@@ -1,0 +1,63 @@
+name: Sync installation reports (UGC)
+
+on:
+  schedule:
+    # 03:30 JST every day (18:30 UTC)
+    - cron: "30 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: sync-reports
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPORTS_SHEET_CSV_URL: ${{ secrets.REPORTS_SHEET_CSV_URL }}
+      REPORTS_SHEET_ID: ${{ secrets.REPORTS_SHEET_ID }}
+      REPORTS_SHEET_GID: ${{ secrets.REPORTS_SHEET_GID }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Sync approved reports from spreadsheet
+        run: npm run reports:sync
+
+      - name: Verify build with new reports
+        run: npm run build
+
+      - name: Commit changes
+        run: |
+          if git diff --quiet -- data/reports.csv; then
+            echo "No report changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/reports.csv
+          git commit -m "chore(reports): sync approved installation reports"
+          git push
+
+      - name: Open issue on failure
+        if: failure()
+        run: |
+          gh issue create \
+            --title "設置報告の同期に失敗しました ($(date -u +%Y-%m-%d))" \
+            --body "sync-reports ワークフローが失敗しました。実行ログを確認してください。" \
+            || true
